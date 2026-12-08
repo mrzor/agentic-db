@@ -19,6 +19,13 @@ Rules:
 - No preamble, no "here is your report" — just the report.
 `
 
+// isRecapRun reports whether a session's opening ask is one of our own recap
+// prompts, i.e. a `claude -p` run made by claude-recap-job.
+func isRecapRun(ask string) bool {
+	head, _, _ := strings.Cut(promptPreamble, "\n")
+	return strings.HasPrefix(ask, head)
+}
+
 const promptDay = `
 Produce a DAILY standup, terse. The window is usually the previous day but can
 span a weekend (a Monday report covers Fri–Sun) — see the digest's date range

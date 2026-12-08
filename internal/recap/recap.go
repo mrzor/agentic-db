@@ -218,6 +218,11 @@ func Build(events []db.Event, lookup Lookup, repoLookup RepoLookup, agentLookup 
 			if s.Topic == "" {
 				s.Topic = m.Title
 			}
+			// Our own `claude -p` recap runs: their ask embeds the previous digest,
+			// so quoting them snowballs the next digest past claude's 10MB stdin cap.
+			if isRecapRun(m.Ask) {
+				continue
+			}
 			s.Ask = m.Ask
 			s.Arc = m.Arc
 			s.Branch = m.Branch

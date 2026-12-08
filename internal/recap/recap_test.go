@@ -215,6 +215,31 @@ func TestInsubstantialSessionsDropped(t *testing.T) {
 	}
 }
 
+func TestOwnRecapRunsDropped(t *testing.T) {
+	from := time.UnixMilli(0)
+	to := time.UnixMilli(1000 * min)
+	events := []db.Event{
+		ev(0, "A", "UserPromptSubmit", "working"),
+		ev(1*min, "A", "Stop", "idle"),
+		// A claude-recap-job run: substantial, but its ask is our own prompt.
+		ev(2*min, "R", "UserPromptSubmit", "working"),
+		ev(7*min, "R", "Stop", "idle"),
+	}
+	lookup := func(sid string) (Meta, bool) {
+		if sid == "R" {
+			return Meta{Ask: promptPreamble + "\n# Claude recap — previous digest…"}, true
+		}
+		return Meta{Ask: "fix the hook"}, true
+	}
+	d := Build(events, lookup, nil, nil, from, to, 10)
+	if d.Totals.Sessions != 1 || d.Sessions[0].ID != "A" {
+		t.Fatalf("recap run R should be dropped, got %+v", d.Sessions)
+	}
+	if d.Totals.Active != time.Minute {
+		t.Errorf("active = %s, want 1m (R's time excluded)", d.Totals.Active)
+	}
+}
+
 func TestTopicPrefersInWindowTitle(t *testing.T) {
 	from := time.UnixMilli(0)
 	to := time.UnixMilli(1000 * min)
