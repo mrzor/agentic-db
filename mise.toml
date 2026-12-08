@@ -40,7 +40,9 @@ if [ -n "$daemon_pid" ]; then
   # don't briefly both reconcile. No sleep (keeps it harness-friendly).
   i=0
   while kill -0 "$daemon_pid" 2>/dev/null && [ "$i" -lt 5000 ]; do i=$((i + 1)); done
-  setsid bash -c "exec '$dest' daemon >> '$log' 2>&1" </dev/null & disown
+  # Spawn through niri, as spawn-sh-at-startup does: a setsid'd child would stay
+  # in the invoking terminal's cgroup scope and die when that window closes.
+  niri msg action spawn-sh -- "exec '$dest' daemon >> '$log' 2>&1"
   echo "flipped running daemon (was pid $daemon_pid) -> new build"
 else
   echo "no daemon running; binary updated (niri spawns it on next start)"
