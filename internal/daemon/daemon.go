@@ -37,6 +37,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -54,9 +55,9 @@ const (
 	// defaultPollInterval is goroutine B's default cadence: re-read the session
 	// set. Overridable with --poll. WAL makes this cheap; SQLite has no
 	// change-notify, so we poll. At 13ms (~60Hz) the bar reflects a hook write
-	// near-instantly; LoadLive on this tiny WAL DB is sub-millisecond, so ~77
-	// polls/sec is still negligible CPU. Lower bound clamps protect against
-	// 0/negative.
+	// near-instantly. An unconditional LoadLive + session-file parse per poll
+	// cost ~10% of a core at ~77/s, so each poll first checks data_version and
+	// file mtimes (see pollState). Lower bound clamps protect against 0/negative.
 	defaultPollInterval = 13 * time.Millisecond
 	// defaultDebounce is the default debounce window (overridable with
 	// --debounce): how long the actor waits, after going dirty, for a burst of
@@ -348,33 +349,59 @@ func (d *daemon) adoptExistingNames() {
 func (d *daemon) pollDB(ctx context.Context, out chan []db.Session) {
 	t := time.NewTicker(d.pollInterval)
 	defer t.Stop()
+	var p pollState
 	// Prime immediately so the first reconcile has data without a poll-interval wait.
-	d.sendSnapshot(ctx, out)
+	d.sendSnapshot(ctx, out, &p)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			d.sendSnapshot(ctx, out)
+			d.sendSnapshot(ctx, out, &p)
 		}
 	}
 }
 
-func (d *daemon) sendSnapshot(ctx context.Context, out chan []db.Session) {
-	sessions, err := d.db.LoadLive()
-	if err != nil {
-		logf("db poll: %v", err)
-		return
+// pollState is goroutine B's memory between polls. At ~77 polls/s, reloading
+// the table and re-parsing every session file each time cost ~10% of a core;
+// with it an idle poll is one PRAGMA, a stat per session file and the /proc
+// liveness checks, and sends nothing.
+type pollState struct {
+	fp     clauded.Cache
+	ver    int64
+	rows   []db.Session
+	loaded bool // rows/ver are valid; false forces a LoadLive
+	sent   []db.Session
+	primed bool // sent holds the last snapshot sent
+}
+
+func (d *daemon) sendSnapshot(ctx context.Context, out chan []db.Session, p *pollState) {
+	ver, verr := d.db.DataVersion()
+	if verr != nil || !p.loaded || ver != p.ver {
+		rows, err := d.db.LoadLive()
+		if err != nil {
+			logf("db poll: %v", err)
+			p.loaded = false
+			return
+		}
+		p.rows, p.ver, p.loaded = rows, ver, verr == nil
 	}
+	sessions := slices.Clone(p.rows) // overlay writes into it; p.rows stays as the DB has it
 	// Refine each session's state with Claude Code's first-party status. Best
 	// effort: a read error (or empty dir) leaves the hook-derived state intact.
 	if d.sessionsDir != "" {
-		if fp, ferr := clauded.ReadLive(d.sessionsDir); ferr != nil {
+		if fp, ferr := p.fp.ReadLive(d.sessionsDir); ferr != nil {
 			logf("first-party status read: %v", ferr)
 		} else {
 			overlayFirstParty(sessions, fp)
 		}
 	}
+	// Same snapshot as last time: the actor already has it. Time-driven changes
+	// (decay) come from the tick, not from here.
+	if p.primed && slices.Equal(sessions, p.sent) {
+		return
+	}
+	p.sent, p.primed = slices.Clone(sessions), true
 	select {
 	case out <- sessions:
 	case <-ctx.Done():

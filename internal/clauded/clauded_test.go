@@ -399,3 +399,31 @@ func TestReadLiveDropsDeadPidEntries(t *testing.T) {
 		t.Error("ReadLive dropped a live session")
 	}
 }
+
+func TestCacheRereadsOnlyChangedFiles(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "1.json", `{"pid":0,"sessionId":"s1","status":"busy"}`)
+	var c Cache
+	got, err := c.Read(dir)
+	if err != nil || got["s1"].Status != "busy" {
+		t.Fatalf("first read: %+v %v", got, err)
+	}
+	// Unchanged mtime+size: served from cache even though the bytes differ.
+	path := filepath.Join(dir, "1.json")
+	fi, _ := os.Stat(path)
+	write(t, dir, "1.json", `{"pid":0,"sessionId":"s1","status":"idle"}`)
+	os.Chtimes(path, fi.ModTime(), fi.ModTime())
+	if got, _ := c.Read(dir); got["s1"].Status != "busy" {
+		t.Fatalf("unchanged file re-read: %+v", got["s1"])
+	}
+	// A real write moves the mtime and is picked up.
+	os.Chtimes(path, fi.ModTime().Add(time.Second), fi.ModTime().Add(time.Second))
+	if got, _ := c.Read(dir); got["s1"].Status != "idle" {
+		t.Fatalf("changed file not re-read: %+v", got["s1"])
+	}
+	// A removed file drops out.
+	os.Remove(path)
+	if got, _ := c.Read(dir); len(got) != 0 {
+		t.Fatalf("removed file still served: %+v", got)
+	}
+}

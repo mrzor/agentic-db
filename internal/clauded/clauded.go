@@ -191,27 +191,60 @@ func DefaultDir() string {
 // skipped. When two files report the same SessionID (pid reuse / a stale leftover
 // file), the one with the newer StatusUpdatedAt wins.
 func Read(dir string) (map[string]Session, error) {
+	return new(Cache).Read(dir)
+}
+
+// Cache is Read with memory: a file whose mtime and size are unchanged since the
+// last call is not re-read or re-parsed, so a hot poll loop pays one stat per
+// file. The zero value is ready to use; not safe for concurrent use.
+type Cache struct {
+	files map[string]cachedFile
+}
+
+type cachedFile struct {
+	mod  time.Time
+	size int64
+	s    Session
+	ok   bool
+}
+
+// Read is the package-level Read, served from the cache where files are unchanged.
+func (c *Cache) Read(dir string) (map[string]Session, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if os.IsNotExist(err) {
+			c.files = nil
 			return map[string]Session{}, nil
 		}
 		return nil, err
 	}
+	files := make(map[string]cachedFile, len(entries))
 	out := make(map[string]Session, len(entries))
 	for _, e := range entries {
 		if e.IsDir() || filepath.Ext(e.Name()) != ".json" {
 			continue
 		}
-		s, ok := readFile(filepath.Join(dir, e.Name()))
-		if !ok {
+		path := filepath.Join(dir, e.Name())
+		fi, err := os.Stat(path) // Stat, not e.Info: follow a symlink like readFile does
+		if err != nil {
 			continue
 		}
+		f, hit := c.files[path]
+		if !hit || !f.mod.Equal(fi.ModTime()) || f.size != fi.Size() {
+			f = cachedFile{mod: fi.ModTime(), size: fi.Size()}
+			f.s, f.ok = readFile(path)
+		}
+		files[path] = f
+		if !f.ok {
+			continue
+		}
+		s := f.s
 		if prev, dup := out[s.SessionID]; dup && prev.StatusUpdatedAt.After(s.StatusUpdatedAt) {
 			continue // keep the fresher of two files for the same session
 		}
 		out[s.SessionID] = s
 	}
+	c.files = files
 	return out, nil
 }
 
@@ -298,7 +331,13 @@ func (s Session) Alive() bool {
 // first-party-absence reap clear it even while its terminal lingers. doctor uses
 // raw Read so the zombie stays visible for debugging.
 func ReadLive(dir string) (map[string]Session, error) {
-	all, err := Read(dir)
+	return new(Cache).ReadLive(dir)
+}
+
+// ReadLive is the package-level ReadLive over c.Read. Liveness is re-checked on
+// every call: a process can die without its file changing.
+func (c *Cache) ReadLive(dir string) (map[string]Session, error) {
+	all, err := c.Read(dir)
 	if err != nil {
 		return nil, err
 	}

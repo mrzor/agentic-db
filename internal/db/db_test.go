@@ -338,3 +338,39 @@ VALUES ('legacy', '/home/e/old', 'idle', 42, 42);`); err != nil {
 		t.Errorf("herdr_pane_id after migrate+write = %+v, want w1:p8V", got.HerdrPaneID)
 	}
 }
+
+func TestDataVersionMovesOnWrites(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "claude.sqlite")
+	d, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer d.Close()
+	other, err := Open(path) // a hook process writing
+	if err != nil {
+		t.Fatalf("Open other: %v", err)
+	}
+	defer other.Close()
+
+	v0, err := d.DataVersion()
+	if err != nil {
+		t.Fatalf("DataVersion: %v", err)
+	}
+	if v, _ := d.DataVersion(); v != v0 {
+		t.Fatalf("no write, version moved %d -> %d", v0, v)
+	}
+	if err := other.Upsert(Session{SessionID: "a", State: "idle", LastSeenTS: 1, CreatedTS: 1}); err != nil {
+		t.Fatalf("Upsert: %v", err)
+	}
+	v1, _ := d.DataVersion()
+	if v1 == v0 {
+		t.Fatal("other process's write did not move data_version")
+	}
+	// The daemon's own writes (gc, identity) go through its pool, not the pinned conn.
+	if err := d.Delete("a"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if v2, _ := d.DataVersion(); v2 == v1 {
+		t.Fatal("own pool write did not move data_version")
+	}
+}

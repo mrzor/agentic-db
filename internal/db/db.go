@@ -9,11 +9,13 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -195,6 +197,9 @@ type Event struct {
 // pools connections); WAL lets readers proceed without blocking the writer.
 type DB struct {
 	sql *sql.DB
+
+	verMu sync.Mutex
+	ver   *sql.Conn // pinned for DataVersion; nil until first use
 }
 
 // InsertEvent appends one audit row. It is a single short write on the shared
@@ -472,7 +477,39 @@ func migrate(sqldb *sql.DB) error {
 }
 
 // Close closes the underlying handle.
-func (d *DB) Close() error { return d.sql.Close() }
+func (d *DB) Close() error {
+	d.verMu.Lock()
+	if d.ver != nil {
+		d.ver.Close()
+		d.ver = nil
+	}
+	d.verMu.Unlock()
+	return d.sql.Close()
+}
+
+// DataVersion returns SQLite's data_version: it moves whenever a commit lands
+// from any connection other than the one asking, so the daemon can skip a full
+// LoadLive when nothing changed. The value is per-connection, so it is read on a
+// connection pinned for the purpose and used for nothing else, which makes every
+// write (hooks, other processes, this process's own pool) count as "other".
+func (d *DB) DataVersion() (int64, error) {
+	d.verMu.Lock()
+	defer d.verMu.Unlock()
+	if d.ver == nil {
+		c, err := d.sql.Conn(context.Background())
+		if err != nil {
+			return 0, fmt.Errorf("data_version conn: %w", err)
+		}
+		d.ver = c
+	}
+	var v int64
+	if err := d.ver.QueryRowContext(context.Background(), `PRAGMA data_version`).Scan(&v); err != nil {
+		d.ver.Close() // a fresh conn next call; its values are not comparable, so the caller reloads once
+		d.ver = nil
+		return 0, fmt.Errorf("data_version: %w", err)
+	}
+	return v, nil
+}
 
 // Upsert inserts or replaces the row for s.SessionID inside an IMMEDIATE
 // transaction (the DSN's _txlock=immediate takes the write lock upfront,
