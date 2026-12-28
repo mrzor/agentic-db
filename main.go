@@ -34,6 +34,7 @@ commands:
   doctor       dump the DB and live niri windows (debugging)
   fleet        show background agents, who owns them, and what they need (--json)
   events       print the bounded audit log (--session, --limit)
+  prompts      count permission prompts by tool and program (--days)
   recap        summarize a time window of Claude sessions (--period, --json)
   recap-prompt emit the LLM instructions for turning a recap into a report
   resume       pick a recent (dead) session to resurrect (--list/--show/--init zsh)
@@ -70,6 +71,8 @@ func main() {
 		err = doctor.RunFleet(args)
 	case "events":
 		err = doctor.RunEvents(args)
+	case "prompts":
+		err = doctor.RunPrompts(args)
 	case "recap":
 		err = recap.RunRecap(args)
 	case "recap-prompt":

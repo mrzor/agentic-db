@@ -244,14 +244,15 @@ func TestMigrateAddsWindowTitleColumn(t *testing.T) {
 
 	// The new column is usable and the legacy row reads back NULL for it.
 	if err := d.InsertEvent(Event{TS: 2, SessionID: "new", Event: "TitleChanged", NewState: "unchanged",
-		WindowTitle: sql.NullString{String: "hello", Valid: true}}); err != nil {
+		WindowTitle: sql.NullString{String: "hello", Valid: true},
+		Tool:        sql.NullString{String: "Bash", Valid: true}}); err != nil {
 		t.Fatalf("insert after migrate: %v", err)
 	}
 	all, err := d.RecentEvents(10, "old")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(all) != 1 || all[0].WindowTitle.Valid {
-		t.Fatalf("legacy row should read NULL window_title: %+v", all)
+	if len(all) != 1 || all[0].WindowTitle.Valid || all[0].Tool.Valid {
+		t.Fatalf("legacy row should read NULL window_title and tool: %+v", all)
 	}
 }

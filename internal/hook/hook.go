@@ -169,6 +169,10 @@ type hookEvent struct {
 	Cwd           string `json:"cwd"`
 	HookEventName string `json:"hook_event_name"`
 	Message       string `json:"message"`
+	ToolName      string `json:"tool_name"`
+	// Raw, because its shape varies by tool: a surprise there must not fail the
+	// decode of the whole event.
+	ToolInput json.RawMessage `json:"tool_input"`
 }
 
 // Run executes the hook subcommand. args is os.Args[2:]. It wires stdin and the
@@ -221,6 +225,12 @@ func run(r io.Reader, dbPath string, startPID int) error {
 	// Audit scaffold: one bounded-log row per invocation, filled in per path.
 	// Best-effort — an audit write must never fail the hook.
 	evt := db.Event{TS: now, SessionID: ev.SessionID, Event: ev.HookEventName}
+	// PermissionRequest is audit-only: it stays unknown to state.MapEvent, so the
+	// Notification path keeps sole ownership of the Prompt state.
+	if ev.HookEventName == "PermissionRequest" {
+		evt.Tool = nullString(ev.ToolName)
+		evt.Message = nullString(truncate(strings.Join(programs(ev.ToolInput), " "), 300))
+	}
 
 	// SessionEnd: clean teardown, delete the row and stop.
 	if t.Delete {

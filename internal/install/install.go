@@ -28,6 +28,7 @@ var events = []string{
 	"SessionStart",
 	"UserPromptSubmit",
 	"PostToolUse",
+	"PermissionRequest",
 	"Notification",
 	"Stop",
 	"SubagentStop",

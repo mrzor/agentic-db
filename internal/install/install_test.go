@@ -294,7 +294,7 @@ func TestUninstallRemovesOnlyOurs(t *testing.T) {
 	if _, ok := hooks["SessionStart"]; !ok {
 		t.Errorf("SessionStart removed but it still holds bd prime")
 	}
-	for _, ev := range []string{"UserPromptSubmit", "PostToolUse", "Notification", "Stop", "SubagentStop", "SessionEnd"} {
+	for _, ev := range []string{"UserPromptSubmit", "PostToolUse", "PermissionRequest", "Notification", "Stop", "SubagentStop", "SessionEnd"} {
 		if _, ok := hooks[ev]; ok {
 			t.Errorf("empty event %s not cleaned up after uninstall", ev)
 		}

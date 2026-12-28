@@ -44,6 +44,7 @@ wired up:
 | `doctor` | Dump the DB schema/rows and the live niri windows list (debugging). |
 | `fleet` | Show agent groups — herds from herdr and fleets from Claude Code's own background agents — who owns them, what they are waiting on, and each session's own-vs-group idle age. `--json`, `--cross-check` (diff against `claude agents --json`), `--herdr-session` (herd labels). |
 | `events` | Print the audit log (one row per hook), newest first. `--session <id>`, `--limit N`. |
+| `prompts` | Count permission prompts by tool and program. `--days N` (default 30). |
 | `recap` | Summarize a time window of Claude sessions (topics, effort, streaks, metrics), naming herdr-hosted runs after their agent rather than the multiplexer's window title. `--period day\|week\|quarter`, `--since`, `--json`, `--metrics full\|none\|only`, `--herdr-session`. |
 | `recap-prompt` | Emit the LLM instructions that turn a recap into a written report. `--period`. |
 | `resume` | Backend for the `claude-resume` picker: `--list` (fzf rows), `--show <id>` (preview), `--init zsh` (shell integration). Bare prints setup help. |
@@ -323,7 +324,7 @@ internal/daemon      daemon subcommand (reconciler: aggregate, slots, decay, GC,
 internal/tile        tile-data/tile-watch subcommands: pwetty tile payload model + cache
 internal/waybar      gen-waybar subcommand (format-icons + style.css generator)
 internal/install     install/uninstall subcommands (settings.json hook merge)
-internal/doctor      doctor + fleet + gc + events subcommands
+internal/doctor      doctor + fleet + gc + events + prompts subcommands
 internal/recap       recap/recap-prompt/repo-backfill subcommands (digest + LLM instructions)
 internal/transcript  reads session transcripts (ai-title, opening prompt, cwd)
 internal/git         best-effort git CLI wrapper for recap project metrics

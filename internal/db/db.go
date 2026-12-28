@@ -61,11 +61,12 @@ CREATE TABLE IF NOT EXISTS events (
   ts          INTEGER NOT NULL,   -- unix ms
   session_id  TEXT NOT NULL,
   event       TEXT NOT NULL,      -- hook_event_name as received
-  message     TEXT,               -- Notification message (truncated); NULL otherwise
+  message     TEXT,               -- Notification message (truncated), or a PermissionRequest's program names
   matched     INTEGER,            -- 1/0 = prompt filter matched (Notification only); NULL otherwise
   new_state   TEXT NOT NULL,      -- resulting state, or 'unchanged' / 'deleted'
   window_id   INTEGER,            -- resolved niri window id at the time, if any
-  window_title TEXT               -- niri window title; set ONLY on event='TitleChanged' rows
+  window_title TEXT,              -- niri window title; set ONLY on event='TitleChanged' rows
+  tool        TEXT                -- tool name; set ONLY on event='PermissionRequest' rows
 );
 CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id);
 
@@ -183,7 +184,7 @@ type Event struct {
 	TS        int64          // unix ms
 	SessionID string         // Claude session_id
 	Event     string         // hook_event_name as received
-	Message   sql.NullString // Notification message (truncated); NULL otherwise
+	Message   sql.NullString // Notification message (truncated), or a PermissionRequest's program names; NULL otherwise
 	Matched   sql.NullBool   // prompt filter result (Notification only); NULL otherwise
 	NewState  string         // resulting state, or "unchanged" / "deleted"
 	WindowID  sql.NullInt64  // resolved niri window id at the time, if any
@@ -191,6 +192,8 @@ type Event struct {
 	// (written by the daemon when a session's window title changes); NULL on the
 	// hook-written rows, which never capture a title (no niri IPC on the hot path).
 	WindowTitle sql.NullString
+	// Tool is the tool awaiting approval. Set only on event="PermissionRequest" rows.
+	Tool sql.NullString
 }
 
 // DB wraps the *sql.DB handle. It is safe for concurrent use (database/sql
@@ -207,9 +210,9 @@ type DB struct {
 // effort: callers on the hook hot path log-and-swallow any error.
 func (d *DB) InsertEvent(e Event) error {
 	_, err := d.sql.Exec(`
-INSERT INTO events (ts, session_id, event, message, matched, new_state, window_id, window_title)
-VALUES (?,?,?,?,?,?,?,?)`,
-		e.TS, e.SessionID, e.Event, e.Message, e.Matched, e.NewState, e.WindowID, e.WindowTitle)
+INSERT INTO events (ts, session_id, event, message, matched, new_state, window_id, window_title, tool)
+VALUES (?,?,?,?,?,?,?,?,?)`,
+		e.TS, e.SessionID, e.Event, e.Message, e.Matched, e.NewState, e.WindowID, e.WindowTitle, e.Tool)
 	if err != nil {
 		return fmt.Errorf("insert event: %w", err)
 	}
@@ -219,7 +222,7 @@ VALUES (?,?,?,?,?,?,?,?)`,
 // RecentEvents returns up to limit audit rows, newest first. When sessionID is
 // non-empty it filters to that session.
 func (d *DB) RecentEvents(limit int, sessionID string) ([]Event, error) {
-	q := `SELECT id, ts, session_id, event, message, matched, new_state, window_id, window_title FROM events`
+	q := `SELECT id, ts, session_id, event, message, matched, new_state, window_id, window_title, tool FROM events`
 	args := []any{}
 	if sessionID != "" {
 		q += ` WHERE session_id = ?`
@@ -237,7 +240,7 @@ func (d *DB) RecentEvents(limit int, sessionID string) ([]Event, error) {
 	for rows.Next() {
 		var e Event
 		if err := rows.Scan(&e.ID, &e.TS, &e.SessionID, &e.Event, &e.Message,
-			&e.Matched, &e.NewState, &e.WindowID, &e.WindowTitle); err != nil {
+			&e.Matched, &e.NewState, &e.WindowID, &e.WindowTitle, &e.Tool); err != nil {
 			return nil, fmt.Errorf("scan event: %w", err)
 		}
 		out = append(out, e)
@@ -252,7 +255,7 @@ func (d *DB) RecentEvents(limit int, sessionID string) ([]Event, error) {
 // by time, not count.
 func (d *DB) EventsBetween(fromMS, toMS int64) ([]Event, error) {
 	rows, err := d.sql.Query(`
-SELECT id, ts, session_id, event, message, matched, new_state, window_id, window_title
+SELECT id, ts, session_id, event, message, matched, new_state, window_id, window_title, tool
 FROM events WHERE ts >= ? AND ts <= ? ORDER BY ts ASC`, fromMS, toMS)
 	if err != nil {
 		return nil, fmt.Errorf("events between: %w", err)
@@ -262,7 +265,7 @@ FROM events WHERE ts >= ? AND ts <= ? ORDER BY ts ASC`, fromMS, toMS)
 	for rows.Next() {
 		var e Event
 		if err := rows.Scan(&e.ID, &e.TS, &e.SessionID, &e.Event, &e.Message,
-			&e.Matched, &e.NewState, &e.WindowID, &e.WindowTitle); err != nil {
+			&e.Matched, &e.NewState, &e.WindowID, &e.WindowTitle, &e.Tool); err != nil {
 			return nil, fmt.Errorf("scan event: %w", err)
 		}
 		out = append(out, e)
@@ -414,6 +417,10 @@ func migrate(sqldb *sql.DB) error {
 	if _, err := sqldb.Exec(`ALTER TABLE events ADD COLUMN window_title TEXT`); err != nil &&
 		!strings.Contains(err.Error(), "duplicate column name") {
 		return fmt.Errorf("add events.window_title: %w", err)
+	}
+	if _, err := sqldb.Exec(`ALTER TABLE events ADD COLUMN tool TEXT`); err != nil &&
+		!strings.Contains(err.Error(), "duplicate column name") {
+		return fmt.Errorf("add events.tool: %w", err)
 	}
 	// repo_id caches the resolved repo on the live row and gates re-resolution in
 	// the hook (mirrors window_id): the durable record lives in session_repos.
