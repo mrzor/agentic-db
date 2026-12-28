@@ -9,6 +9,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime/debug"
 
 	"github.com/mrzor/claude-status/internal/daemon"
 	"github.com/mrzor/claude-status/internal/doctor"
@@ -42,6 +43,7 @@ commands:
   tile-data    emit pwetty claude-tile JSON for one niri desktop (--output)
   tile-watch   stream tile JSON for one desktop on change (pwetty stream:true)
   tile-toggle  a tile click: jump to the desktop, or flip between its rows (--output)
+  version      print the version (the git tag, for a release build)
 `
 
 func main() {
@@ -87,6 +89,10 @@ func main() {
 		err = tile.RunWatch(args)
 	case "tile-toggle":
 		err = tile.RunToggle(args)
+	case "version", "--version":
+		// The go command stamps this from the git tag, so there is nothing to bump.
+		info, _ := debug.ReadBuildInfo()
+		fmt.Println(info.Main.Version)
 	default:
 		fmt.Fprintf(os.Stderr, "claude-status: unknown command %q\n\n", os.Args[1])
 		fmt.Fprint(os.Stderr, usage)

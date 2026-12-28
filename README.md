@@ -51,6 +51,7 @@ wired up:
 | `repo-backfill` | One-off, idempotent pass that backfills stored git repos for historical sessions (so old rows resolve in recap project metrics). |
 | `tile-data` | Emit the pwetty `claude`-tile JSON for one niri desktop, keyed by its per-output workspace index. Reads the daemon's precomputed tile cache (falls back to a live build when no daemon is up); always prints valid JSON. `--output` overrides the niri connector. |
 | `tile-watch` | Like `tile-data` but streams the payload for one desktop on every change (for a pwetty `stream: true` module) instead of printing once. |
+| `version` | Print the version (the git tag, for a release build). |
 
 ## Agent groups
 
@@ -277,6 +278,15 @@ revision note woven into the prompt (`recap-prompt --note`):
 claude-recap-job daily force                                         # plain retry
 claude-recap-job weekly force "keep ci-base and datadog-ci separate"  # steered redo
 ```
+
+## Releases
+
+Pushing a `v*` tag makes CI test, build and publish a
+[GitHub release](https://github.com/mrzor/agentic-db/releases) with static
+binaries for linux/amd64, linux/arm64 and darwin/arm64.
+
+The darwin binary is a courtesy and untested. Session liveness comes from `/proc`
+and windows from niri, so the daemon, `gc`, `fleet` and the tiles cannot work there.
 
 ## Build & install
 
