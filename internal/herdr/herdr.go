@@ -49,11 +49,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -219,8 +223,8 @@ func (a Agent) Key() (Key, bool) {
 }
 
 // ServerError is a herdr-side refusal, decoded from the envelope's `error` object.
-// herdr exits non-zero AND writes this on stdout, which is why the exec seam keeps
-// stdout on a failed exit.
+// herdr exits non-zero AND writes this on stdout (0.8.2) or stderr (0.9.5), which is
+// why the exec seam keeps both on a failed exit.
 //
 // It is not really an error condition for us: `server_not_running` is the normal
 // reading on a machine where nobody started herdr today, and the right response is
@@ -240,7 +244,9 @@ func (e *ServerError) Error() string {
 
 // NotRunning reports the specific benign case: herdr is installed but no server
 // is listening on the socket.
-func (e *ServerError) NotRunning() bool { return e.Code == "server_not_running" }
+func (e *ServerError) NotRunning() bool { return e.Code == codeNotRunning }
+
+const codeNotRunning = "server_not_running"
 
 // ErrNotInstalled means no herdr executable was found on PATH. Distinct from a
 // ServerError so a caller can tell "this machine does not use herdr" (say nothing,
@@ -260,9 +266,9 @@ const CallTimeout = 2 * time.Second
 // $HERDR_BIN overrides the executable, which is what makes an integration test
 // against a fake possible without touching this var.
 //
-// Stdout is returned even when herdr exits non-zero, because that is exactly how
-// it reports a refusal: exit 1 with an `error` envelope on stdout. Discarding
-// stdout on a non-zero exit would turn every diagnosable refusal into a bare
+// Output is returned even when herdr exits non-zero, because that is exactly how
+// it reports a refusal: exit 1 with an `error` envelope. Discarding it on a
+// non-zero exit would turn every diagnosable refusal into a bare
 // "exit status 1".
 var runAgentList = func(ctx context.Context) ([]byte, error) {
 	bin := os.Getenv("HERDR_BIN")
@@ -273,6 +279,11 @@ var runAgentList = func(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, ErrNotInstalled
 	}
+	// Installed but asleep is the steady state for someone who tried herdr once, so
+	// it must not cost a process per tick. A $HERDR_BIN stand-in owns no socket.
+	if os.Getenv("HERDR_BIN") == "" && !serverListening(socketPath()) {
+		return nil, &ServerError{Code: codeNotRunning}
+	}
 	cmd := exec.CommandContext(ctx, path, "agent", "list")
 	// WaitDelay is what actually makes the caller's deadline a BOUND. Output()
 	// waits for stdout EOF, and that needs every inheritor of the pipe to close it
@@ -282,9 +293,14 @@ var runAgentList = func(ctx context.Context) ([]byte, error) {
 	// wrapper script, a shim, or a herdr that spawns its own server re-opens it.
 	// This runs on the daemon's actor goroutine, so "by luck" is not good enough.
 	cmd.WaitDelay = time.Second
-	out, err := cmd.Output() // stderr deliberately dropped: the JSON is on stdout
+	out, err := cmd.Output()
+	// herdr 0.8.2 wrote its error envelope to stdout, 0.9.5 writes it to stderr.
+	var exit *exec.ExitError
+	if len(out) == 0 && errors.As(err, &exit) && json.Valid(exit.Stderr) {
+		out = exit.Stderr
+	}
 	// A non-zero exit with output is NORMAL: herdr reports refusals as an error
-	// envelope on stdout (see ServerError), so the output is the diagnosable part
+	// envelope (see ServerError), so the output is the diagnosable part
 	// and must not be thrown away. But that tolerance must not swallow a TRUNCATED
 	// read: a deadline kill mid-write also leaves output behind, and treating those
 	// bytes as a roster reported "no herdr agents", wiped every herd row off the bar
@@ -297,6 +313,26 @@ var runAgentList = func(ctx context.Context) ([]byte, error) {
 		return out, nil
 	}
 	return nil, err
+}
+
+// socketPath is the socket the herdr CLI would talk to.
+func socketPath() string {
+	if sock := os.Getenv("HERDR_SOCKET_PATH"); sock != "" {
+		return sock
+	}
+	return filepath.Join(filepath.Dir(DefaultSessionPath()), "herdr.sock")
+}
+
+// serverListening reports whether a herdr server may be behind path. It connects
+// rather than stats, because a dead server leaves its socket file behind. Only a
+// definite "nobody there" is false; anything else is left for herdr to explain.
+func serverListening(path string) bool {
+	c, err := net.DialTimeout("unix", path, 100*time.Millisecond)
+	if err != nil {
+		return !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED)
+	}
+	c.Close()
+	return true
 }
 
 // List returns the live roster, sorted deterministically.
