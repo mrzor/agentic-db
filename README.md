@@ -283,10 +283,7 @@ claude-recap-job weekly force "keep ci-base and datadog-ci separate"  # steered 
 
 Pushing a `v*` tag makes CI test, build and publish a
 [GitHub release](https://github.com/mrzor/agentic-db/releases) with static
-binaries for linux/amd64, linux/arm64 and darwin/arm64.
-
-The darwin binary is a courtesy and untested. Session liveness comes from `/proc`
-and windows from niri, so the daemon, `gc`, `fleet` and the tiles cannot work there.
+binaries for linux/amd64 and linux/arm64.
 
 ## Build & install
 
